@@ -1,0 +1,12 @@
+altitude_guard:
+  ros__parameters:
+    # Tighter than the full-test 5.0 m limit: this profile only ever climbs
+    # to 1 m, so 4.0 m already means something has gone wrong.
+    maximum_climb_m: 4.0
+    pose_timeout_s: 0.5
+    check_rate_hz: 20.0
+    land_mode: AUTO.LAND
+    request_retry_interval_s: 0.5
+
+    land_on_pose_timeout: true
+    land_on_missing_launch_reference: true
