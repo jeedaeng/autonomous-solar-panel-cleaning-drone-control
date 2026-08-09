@@ -77,6 +77,45 @@ Pi 5에서 ROS 2 제어 노드와 MAVROS를 실행할 수 있도록
 - 분사제어 서비스와 전체 청소 미션 연결
 - 프로펠러를 제거한 bench test 후 제한된 공간에서 단계별 비행시험
 
+## 2026-08-06~08-07 패널 이동 미션, altitude_guard, 실비행 성공
+
+거리제어 미션과 별도로 독립 실행되는 **패널 이동 미션**을 새로 추가했다.
+Arm → 이륙 → 패널 1~4 순회(3 m 정사각형 경로) → 각 패널 접근·정지홀드 →
+LOITER → 착륙 → Disarm까지 하나의 FSM(`control/panel_mission_fsm.py`,
+`control/panel_movement_only_fsm.py`)과 ROS 2 노드
+(`ros2_ws/src/da_daka_control/da_daka_control/panel_movement_node.py`)로
+구현했다. LiDAR 거리제어·분사 없이 이동 경로 자체만 검증하는 용도이며,
+GPS/XY 위치는 아직 안정성이 검증되지 않아 모든 고도 기준은 GPS/AMSL이
+아니라 이륙 시점 Local Z 기준 상대값을 사용한다.
+
+추가된 안전 장치:
+
+- `altitude_guard.py`: mission_manager와 무관하게 독립 동작하는 감시
+  노드. 이륙 지점 대비 상대 고도가 설정값(패널 미션 2.5 m)을 넘으면
+  즉시 착륙을 요청한다. 착륙·Disarm 상태에서만 지상 기준(ground
+  reference)을 갱신해 재비행 시 오탐을 막는다.
+- `run_panel_mission.py`, `actuator/pump_control.py`: SITL/Gazebo
+  4패널 순찰-분사 미션 실행 스크립트 (ROS 2 Mission Manager나
+  `main.py`와 동시에 실행 금지).
+- `tools/diag_arm_reject.py`: PX4가 Arm을 거부할 때 STATUSTEXT/
+  COMMAND_ACK을 덤프해 원인을 진단하는 도구.
+- `config/geofence_full_test.params`, `geofence_shortrange_test.params`,
+  `panel_patrol_mission.plan`: 지오펜스와 단거리 시험용 PX4 파라미터,
+  QGC 미션 플랜.
+
+**2026-08-07 실비행 결과**: 그동안 GPS/EKF 문제로 오인했던
+`const_pos_mode`가 실제로는 정지 상태를 나타내는 정상 플래그였음을
+PX4 소스로 확인했고, 배터리 전류가 0A로 고정되던 문제는 전류 센싱을
+PWR1에서 PWR2(`BAT2_SOURCE=0`)로 전환해 해결했다. 이 두 가지가
+풀리면서 이날 처음으로 실기체 시험비행에 성공했다.
+
+- 거리제어 시험비행: 목표 1.0 m(±0.08 m, 5초 유지)에 약 17.85초,
+  18.95초 만에 각각 도달 성공 (1회는 20초 timeout으로 설계대로 ABORT).
+- 패널 이동 미션: 제자리 이착륙 확인 후, 3 m 정사각형 전체 경로(약
+  190초) 비행 성공 — 원점 복귀·착륙·Disarm까지 정상 완료.
+- rosbag/CSV 로그 17개 파일(약 9.8 MB) 확보, 결과는 팀 내부 문서로
+  별도 정리.
+
 ## 기존 Python MVP와 ROS 2 제어 패키지
 
 프로젝트에는 기존 Raspberry Pi 단일 Python MVP와 ROS 2 거리제어 패키지가

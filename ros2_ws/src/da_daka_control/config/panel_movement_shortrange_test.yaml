@@ -1,0 +1,30 @@
+panel_movement:
+  ros__parameters:
+    # Low-speed XY-only smoke test. Same FSM/bridge as the full
+    # panel_movement.yaml run, and same panel spacing (matches Gazebo's
+    # solar_panel_1..4 in worlds/default.sdf), but
+    # approach_altitude_m == takeoff_altitude_m so APPROACH_PANEL never
+    # commands a vertical move - only horizontal (x, y) motion is tested.
+    panel1_x: 5.0
+    panel1_y: 5.0
+    panel2_x: 5.0
+    panel2_y: -5.0
+    panel3_x: -5.0
+    panel3_y: 5.0
+    panel4_x: -5.0
+    panel4_y: -5.0
+
+    # Low and level: climb once to 1 m, never change altitude again.
+    takeoff_altitude_m: 1.0
+    approach_altitude_m: 1.0
+    arrival_tolerance_m: 0.3
+
+    hold_duration_s: 2.0
+    hover_hold_s: 2.0
+    hover_altitude_tolerance_m: 0.3
+    hover_max_vertical_speed_mps: 0.15
+    prestream_duration_s: 2.0
+
+    tick_rate_hz: 20.0
+    telemetry_timeout_s: 0.5
+    service_retry_interval_s: 1.0

@@ -20,6 +20,16 @@ from sensor_msgs.msg import BatteryState, Range
 from std_msgs.msg import Bool, Float32, String
 from std_srvs.srv import SetBool, Trigger
 
+try:
+    # Only present in the Gazebo SITL environment. HaniumJetForce is a
+    # simulation-only reaction-force plugin; the real airframe fires the
+    # pump through separate GPIO/relay hardware, not this path.
+    import gz.transport13 as gz_transport
+    from gz.msgs10.boolean_pb2 import Boolean as GzBoolean
+except ImportError:
+    gz_transport = None
+    GzBoolean = None
+
 
 class MissionState(Enum):
     """Mission states published by name on /mission/state."""
@@ -29,6 +39,7 @@ class MissionState(Enum):
     ARMING = auto()
     TAKEOFF = auto()
     WAIT_HOVER = auto()
+    WAIT_HANDOFF = auto()
     CHECK_SENSOR = auto()
     PRESTREAM_SETPOINT = auto()
     ENABLE_DISTANCE_CONTROL = auto()
@@ -125,6 +136,7 @@ class MissionManagerNode(Node):
         MissionState.ARMING,
         MissionState.TAKEOFF,
         MissionState.WAIT_HOVER,
+        MissionState.WAIT_HANDOFF,
         MissionState.CHECK_SENSOR,
         MissionState.PRESTREAM_SETPOINT,
         MissionState.ENABLE_DISTANCE_CONTROL,
@@ -139,6 +151,7 @@ class MissionManagerNode(Node):
         MissionState.ARMING,
         MissionState.TAKEOFF,
         MissionState.WAIT_HOVER,
+        MissionState.WAIT_HANDOFF,
         MissionState.CHECK_SENSOR,
         MissionState.PRESTREAM_SETPOINT,
         MissionState.ENABLE_DISTANCE_CONTROL,
@@ -149,6 +162,7 @@ class MissionManagerNode(Node):
     ARMED_REQUIRED_STATES = {
         MissionState.TAKEOFF,
         MissionState.WAIT_HOVER,
+        MissionState.WAIT_HANDOFF,
         MissionState.CHECK_SENSOR,
         MissionState.PRESTREAM_SETPOINT,
         MissionState.ENABLE_DISTANCE_CONTROL,
@@ -279,6 +293,21 @@ class MissionManagerNode(Node):
             '/distance_control/enable',
         )
 
+        self._gz_node = None
+        self._gz_spray_pub = None
+        if self._enable_gz_spray_trigger:
+            if gz_transport is None:
+                self.get_logger().warning(
+                    'enable_gz_spray_trigger is set but gz-transport '
+                    'Python bindings are unavailable; spray trigger disabled'
+                )
+            else:
+                self._gz_node = gz_transport.Node()
+                self._gz_spray_pub = self._gz_node.advertise(
+                    self._gz_spray_trigger_topic,
+                    GzBoolean,
+                )
+
         self._state = MissionState.IDLE
         self._state_entered_s = time.monotonic()
         self._state_retry_count = 0
@@ -286,6 +315,9 @@ class MissionManagerNode(Node):
         self._last_action_request_s: Dict[str, float] = {}
         self._action_attempts: Dict[str, int] = {}
         self._takeoff_accepted = False
+        self._handoff_triggered = False
+        self._was_armed = False
+        self._spray_triggered = False
         self._offboard_confirmed_once = False
         self._operator_override_latched = False
         self._operator_override_mode = ''
@@ -342,6 +374,12 @@ class MissionManagerNode(Node):
         self.declare_parameter('hover_altitude_tolerance', 0.1)
         self.declare_parameter('hover_max_vertical_speed', 0.1)
         self.declare_parameter('hover_hold_duration', 2.0)
+        self.declare_parameter('enable_auto_handoff', False)
+        self.declare_parameter('handoff_mode', 'AUTO.LOITER')
+        # Gazebo-only: fire the HaniumJetForce spray-reaction plugin once
+        # the 1 m distance hold is confirmed. No effect on real hardware.
+        self.declare_parameter('enable_gz_spray_trigger', False)
+        self.declare_parameter('gz_spray_trigger_topic', '/hanium/spray_trigger')
         self.declare_parameter('prestream_duration', 2.0)
         self.declare_parameter('sensor_timeout', 0.3)
         self.declare_parameter('telemetry_timeout', 0.5)
@@ -361,6 +399,7 @@ class MissionManagerNode(Node):
         self.declare_parameter('arming_timeout', 5.0)
         self.declare_parameter('takeoff_timeout', 5.0)
         self.declare_parameter('wait_hover_timeout', 15.0)
+        self.declare_parameter('wait_handoff_timeout', 15.0)
         self.declare_parameter('check_sensor_timeout', 3.0)
         self.declare_parameter('prestream_timeout', 6.0)
         self.declare_parameter('enable_timeout', 3.0)
@@ -387,6 +426,10 @@ class MissionManagerNode(Node):
         )
         self._hover_speed_mps = float(value('hover_max_vertical_speed'))
         self._hover_hold_s = float(value('hover_hold_duration'))
+        self._enable_auto_handoff = bool(value('enable_auto_handoff'))
+        self._handoff_mode = str(value('handoff_mode'))
+        self._enable_gz_spray_trigger = bool(value('enable_gz_spray_trigger'))
+        self._gz_spray_trigger_topic = str(value('gz_spray_trigger_topic'))
         self._prestream_s = float(value('prestream_duration'))
         self._sensor_timeout_s = float(value('sensor_timeout'))
         self._telemetry_timeout_s = float(value('telemetry_timeout'))
@@ -424,6 +467,7 @@ class MissionManagerNode(Node):
             MissionState.ARMING: float(value('arming_timeout')),
             MissionState.TAKEOFF: float(value('takeoff_timeout')),
             MissionState.WAIT_HOVER: float(value('wait_hover_timeout')),
+            MissionState.WAIT_HANDOFF: float(value('wait_handoff_timeout')),
             MissionState.CHECK_SENSOR: float(
                 value('check_sensor_timeout')
             ),
@@ -544,6 +588,9 @@ class MissionManagerNode(Node):
         self._mavros_connected = bool(message.connected)
         self._armed = bool(message.armed)
         self._mode = str(message.mode)
+        if self._armed and not self._was_armed:
+            self._handoff_triggered = False
+        self._was_armed = self._armed
         if (
             self._respect_external_mode_override
             and self._is_external_land_override(
@@ -583,6 +630,35 @@ class MissionManagerNode(Node):
             and self._mode != 'OFFBOARD'
         ):
             self._operator_override_mode = self._mode
+            return
+        if (
+            self._enable_auto_handoff
+            and self._state == MissionState.IDLE
+            and self._armed
+            and self._mode == self._handoff_mode
+            and not self._handoff_triggered
+        ):
+            self._try_auto_handoff()
+
+    def _try_auto_handoff(self) -> None:
+        now_s = time.monotonic()
+        failures = self._preflight_failures(now_s, require_on_ground=False)
+        if failures:
+            self.get_logger().warning(
+                f'QGC handoff seen in {self._handoff_mode} but not ready: '
+                + '; '.join(failures),
+                throttle_duration_sec=2.0,
+            )
+            return
+        self._handoff_triggered = True
+        self._reset_mission()
+        self._open_log()
+        self._publish_result(f'RUNNING (handoff) log={self._log_path}')
+        self._transition(MissionState.WAIT_HANDOFF)
+        self.get_logger().info(
+            f'QGC mission handoff detected in {self._handoff_mode}; '
+            'taking over for OFFBOARD approach'
+        )
 
     def _pose_callback(self, message: PoseStamped) -> None:
         altitude = float(message.pose.position.z)
@@ -624,6 +700,7 @@ class MissionManagerNode(Node):
         self._last_action_request_s.clear()
         self._action_attempts.clear()
         self._takeoff_accepted = False
+        self._spray_triggered = False
         self._offboard_confirmed_once = False
         self._operator_override_latched = False
         self._operator_override_mode = ''
@@ -728,7 +805,13 @@ class MissionManagerNode(Node):
     def _precheck_ready(self, now_s: float) -> bool:
         return not self._preflight_failures(now_s)
 
-    def _preflight_failures(self, now_s: float) -> list[str]:
+    def _preflight_failures(
+        self,
+        now_s: float,
+        require_on_ground: Optional[bool] = None,
+    ) -> list[str]:
+        if require_on_ground is None:
+            require_on_ground = self._require_on_ground_at_start
         failures = []
         if not self._flight_data_healthy(now_s):
             failures.append('MAVROS pose or velocity telemetry unavailable')
@@ -745,7 +828,7 @@ class MissionManagerNode(Node):
                 minimum_battery_remaining=self._minimum_battery_remaining,
                 landed_state=self._landed_state,
                 extended_state_time_s=self._extended_state_time_s,
-                require_on_ground=self._require_on_ground_at_start,
+                require_on_ground=require_on_ground,
                 sensors_enabled=self._sensors_enabled,
                 sensors_health=self._sensors_health,
                 sys_status_time_s=self._sys_status_time_s,
@@ -814,6 +897,7 @@ class MissionManagerNode(Node):
             MissionState.ARMING: self._tick_arming,
             MissionState.TAKEOFF: self._tick_takeoff,
             MissionState.WAIT_HOVER: self._tick_wait_hover,
+            MissionState.WAIT_HANDOFF: self._tick_wait_handoff,
             MissionState.CHECK_SENSOR: self._tick_check_sensor,
             MissionState.PRESTREAM_SETPOINT: self._tick_prestream,
             MissionState.ENABLE_DISTANCE_CONTROL: self._tick_enable,
@@ -892,6 +976,23 @@ class MissionManagerNode(Node):
             <= self._hover_tolerance_m
             and abs(self._vertical_speed_mps) <= self._hover_speed_mps
         )
+        if self._hover_window.update(stable, now_s):
+            self._transition(MissionState.CHECK_SENSOR)
+
+    def _tick_wait_handoff(self, now_s: float) -> None:
+        # QGC's AUTO.MISSION already flew and positioned the vehicle, so
+        # unlike _tick_wait_hover this does not re-check a specific
+        # altitude target - only that the vehicle has settled (low vertical
+        # speed) and QGC hasn't already moved on to another mode.
+        if self._mode != self._handoff_mode:
+            self._abort(
+                f'handoff mode lost before OFFBOARD entry (mode={self._mode})'
+            )
+            return
+        if self._vertical_speed_mps is None:
+            self._hover_window.reset()
+            return
+        stable = abs(self._vertical_speed_mps) <= self._hover_speed_mps
         if self._hover_window.update(stable, now_s):
             self._transition(MissionState.CHECK_SENSOR)
 
@@ -991,6 +1092,7 @@ class MissionManagerNode(Node):
         if self._target_hold_started_s is None:
             self._target_hold_started_s = now_s
         if now_s - self._target_hold_started_s >= self._target_hold_s:
+            self._trigger_spray_burst()
             self._transition(MissionState.LOITER_HANDOVER)
 
     def _tick_loiter(self, _now_s: float) -> None:
@@ -1015,6 +1117,21 @@ class MissionManagerNode(Node):
         self._publish_result(f'SUCCESS log={self._log_path}')
         self._close_log()
         self.get_logger().info('Mission complete; vehicle disarmed')
+
+    def _trigger_spray_burst(self) -> None:
+        """Fire the Gazebo HaniumJetForce plugin once, SITL-only."""
+        if self._spray_triggered:
+            return
+        self._spray_triggered = True
+        self._write_log_row('SPRAY_TRIGGER')
+        if self._gz_spray_pub is None:
+            return
+        message = GzBoolean()
+        message.data = True
+        self._gz_spray_pub.publish(message)
+        self.get_logger().info(
+            f'Spray-reaction burst triggered on {self._gz_spray_trigger_topic}'
+        )
 
     def _request_mode(self, mode: str) -> None:
         request = SetMode.Request()

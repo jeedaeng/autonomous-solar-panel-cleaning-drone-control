@@ -5,6 +5,17 @@ mission_manager:
     hover_altitude_tolerance: 0.1
     hover_max_vertical_speed: 0.1
     hover_hold_duration: 2.0
+    # QGC AUTO.MISSION flies takeoff+transit; mission_manager watches for
+    # this mode (set as the final mission item, e.g. Loiter Unlimited) and
+    # auto-takes-over for the OFFBOARD distance-control approach. Keep
+    # false until the QGC mission handoff has been bench-tested.
+    enable_auto_handoff: false
+    handoff_mode: AUTO.LOITER
+    # Gazebo-only: fires the HaniumJetForce plugin over gz-transport once
+    # the 1 m hold is confirmed. Requires gz-transport Python bindings, so
+    # it must stay false on the real airframe (Raspberry Pi) launch config.
+    enable_gz_spray_trigger: false
+    gz_spray_trigger_topic: /hanium/spray_trigger
     prestream_duration: 2.0
     target_hold_confirm_duration: 0.2
 
@@ -31,6 +42,7 @@ mission_manager:
     arming_timeout: 5.0
     takeoff_timeout: 5.0
     wait_hover_timeout: 15.0
+    wait_handoff_timeout: 15.0
     check_sensor_timeout: 3.0
     prestream_timeout: 6.0
     enable_timeout: 3.0

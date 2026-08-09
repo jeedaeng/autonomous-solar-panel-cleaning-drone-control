@@ -15,6 +15,7 @@ def test_all_required_states_exist():
         'ARMING',
         'TAKEOFF',
         'WAIT_HOVER',
+        'WAIT_HANDOFF',
         'CHECK_SENSOR',
         'PRESTREAM_SETPOINT',
         'ENABLE_DISTANCE_CONTROL',

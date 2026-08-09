@@ -95,3 +95,39 @@ debug:
   show_window: true
   save_video: false
   save_logs: true
+
+panel_mission:
+  mavlink:
+    dry_run: true
+    connection_string: "udp:127.0.0.1:14540"
+    baudrate: 57600
+  takeoff_altitude_m: 2.0
+  arrival_tolerance_m: 0.3
+  distance_target_m: 1.0
+  spray_duration_s: 5.0
+  recovery_duration_s: 3.0
+  # Spray/recovery hardware not implemented yet: hold distance, then move on.
+  enable_spray: false
+  control_rate_hz: 10.0
+  prestream_duration_s: 2.0
+  # Hover-confirmation gate between native TAKEOFF and OFFBOARD entry.
+  hover_hold_s: 2.0
+  hover_altitude_tolerance_m: 0.3
+  hover_max_vertical_speed_mps: 0.15
+  # Distance-control must settle continuously (not just touch tolerance once)
+  # before a panel counts as "reached".
+  distance_stable_duration_s: 3.0
+  distance_stable_tolerance_m: 0.15
+  # PX4 local NED targets (x=North, y=East) for solar_panel_1..4 in
+  # ~/PX4-Autopilot/Tools/simulation/gz/worlds/default.sdf (the gz_x500 world).
+  # Gazebo world poses are ENU; PX4's gz_bridge maps NED.x=ENU.y, NED.y=ENU.x
+  # (GZBridge.cpp: "position ENU -> NED"), so x/y are swapped vs. the SDF <pose>:
+  #   panel_1 world(5, 5)   -> NED(5, 5)
+  #   panel_2 world(5, -5)  -> NED(-5, 5)
+  #   panel_3 world(-5, 5)  -> NED(5, -5)
+  #   panel_4 world(-5, -5) -> NED(-5, -5)
+  panels:
+    1: [5.0, 5.0]
+    2: [-5.0, 5.0]
+    3: [5.0, -5.0]
+    4: [-5.0, -5.0]

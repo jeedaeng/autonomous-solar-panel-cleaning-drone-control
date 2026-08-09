@@ -1,0 +1,30 @@
+panel_movement:
+  ros__parameters:
+    # Matches the Gazebo world's solar_panel_1..4 poses (10 m square,
+    # PX4-Autopilot/Tools/simulation/gz/worlds/default.sdf). Coordinates are
+    # meters, local ENU, relative to the home/launch point set at arm time -
+    # rescale/replace once the real panel layout is measured.
+    panel1_x: 5.0
+    panel1_y: 5.0
+    panel2_x: 5.0
+    panel2_y: -5.0
+    panel3_x: -5.0
+    panel3_y: 5.0
+    panel4_x: -5.0
+    panel4_y: -5.0
+
+    # All altitude values are Local-Z-relative-to-arm, not GPS/AMSL - GPS
+    # has not been validated as stable yet, only Local Z has.
+    takeoff_altitude_m: 2.0
+    approach_altitude_m: 1.0
+    arrival_tolerance_m: 0.3
+
+    hold_duration_s: 3.0
+    hover_hold_s: 2.0
+    hover_altitude_tolerance_m: 0.3
+    hover_max_vertical_speed_mps: 0.15
+    prestream_duration_s: 2.0
+
+    tick_rate_hz: 20.0
+    telemetry_timeout_s: 0.5
+    service_retry_interval_s: 1.0

@@ -1,0 +1,12 @@
+# Onboard parameters - Geofence for the full panel-patrol test
+# (10 m x 10 m Gazebo-matched square, 2 m altitude). Load via
+# QGroundControl: Vehicle Setup -> Parameters -> Tools (top-right) ->
+# Load from file. Verify each value in QGC's parameter list before
+# flight - this file was hand-authored, not exported from a connected
+# vehicle. Only switch to this profile after the short-range test passes.
+#
+# Vehicle-Id	Component-Id	Name	Value	Type
+1	1	GF_ACTION	5	6
+1	1	GF_SOURCE	0	6
+1	1	GF_MAX_HOR_DIST	18	9
+1	1	GF_MAX_VER_DIST	7	9
